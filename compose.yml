@@ -1,39 +1,51 @@
-volumes:
-  dvwa:
-
-
-networks:
-  dvwa:
-
-
 services:
   dvwa:
-    build: .
-    image: ghcr.io/digininja/dvwa:latest
-    # Change `always` to `build` to build from local source
-    pull_policy: always
+    image: ghcr.io/digininja/dvwa:latest@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115
     environment:
-      - DB_SERVER=db
+      DB_SERVER: db
+      DB_PASSWORD: ${DVWA_DB_PASSWORD:-p@ssw0rd}
     depends_on:
-      - db
-    # Uncomment the next 2 lines to serve local source
-    # volumes:
-    #   - ./:/var/www/html
-    networks:
-      - dvwa
-    ports:
-      - 127.0.0.1:4280:80
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   db:
-    image: docker.io/library/mariadb:10
+    image: docker.io/library/mariadb:10@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
     environment:
-      - MYSQL_ROOT_PASSWORD=dvwa
-      - MYSQL_DATABASE=dvwa
-      - MYSQL_USER=dvwa
-      - MYSQL_PASSWORD=p@ssw0rd
+      MYSQL_ROOT_PASSWORD: ${DVWA_DB_ROOT_PASSWORD:-dvwa}
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: ${DVWA_DB_PASSWORD:-p@ssw0rd}
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     volumes:
       - dvwa:/var/lib/mysql
-    networks:
+    restart: unless-stopped
+
+  waf:
+    image: owasp/modsecurity-crs:nginx@sha256:f48431235be64282e6120e1f0270e0d9233153b7354463ded5ba86b4dd6c3021
+    environment:
+      BACKEND: http://dvwa:80
+      MODSEC_RULE_ENGINE: ${WAF_MODE:-On}
+      BLOCKING_PARANOIA: "1"
+      DETECTION_PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      ANOMALY_OUTBOUND: "4"
+    ports:
+      - "127.0.0.1:${WAF_PORT:-8080}:8080"
+    depends_on:
       - dvwa
     restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ./waf/rules/custom-rules.conf
+        target: /etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  dvwa:
