@@ -1,52 +1,76 @@
-# Kiểm thử và sử dụng waf-tools
+# waf-tools
 
-Chạy từ thư mục chứa `compose.yml` trong Bash. Khởi động lab theo [README của đồ án](../README.md). Giữ cùng `COMPOSE_PROJECT_NAME` và `WAF_PORT` trong các terminal sử dụng công cụ.
+Công cụ thu thập log, theo dõi và đo đạc cho lab WAF. Chạy mọi lệnh từ thư mục chứa `compose.yml`, sau khi đã [khởi động lab](../README.md#khởi-động). Nếu có đặt `COMPOSE_PROJECT_NAME` hoặc `WAF_PORT`, giữ cùng giá trị trong mọi terminal.
 
-## Cài đặt và kiểm tra nhanh
+| Tệp | Chức năng |
+| --- | --- |
+| `collect.py` | Đọc log của WAF và tạo bản tổng hợp |
+| `dashboard/app.py` | Hiển thị bản tổng hợp trên trình duyệt |
+| `evaluate.py` | Tính tỷ lệ phát hiện và chặn từ kết quả kiểm thử nhập tay |
+| `benchmark.py` | Đo độ trễ trang đăng nhập qua WAF |
+
+Kết quả được ghi vào `waf-tools/results/`, thư mục này không đưa vào Git.
+
+## Cài đặt
+
+Yêu cầu Python 3. Trên Ubuntu có thể cần cài thêm gói `python3-venv`.
 
 ```bash
 python3 -m venv waf-tools/.venv
 source waf-tools/.venv/bin/activate
 python -m pip install -r waf-tools/requirements.txt
-docker compose config -q
-docker compose ps
-docker compose exec -T waf nginx -t
-curl -fsS -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:${WAF_PORT:-8080}/login.php"
+```
+
+Chạy unit test:
+
+```bash
 python -m unittest discover -s waf-tools -p test_tools.py
 ```
 
-Trên Ubuntu, cài `python3-venv` nếu thiếu hỗ trợ venv. Kỳ vọng HTTP 200, cấu hình Nginx hợp lệ và hai unit test thành công. Kiểm tra tệp rule đã gắn vào container có đủ ID 10001–10005:
+## Thu thập log và dashboard
+
+Terminal thứ nhất, cập nhật dữ liệu mỗi 5 giây:
 
 ```bash
-docker compose exec -T waf cat /etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf | grep -oE 'id:[0-9]+'
+python waf-tools/collect.py --minutes 30 --watch
 ```
 
-## Collector và dashboard
+Bỏ `--watch` để chạy một lần. Terminal thứ hai, sau khi kích hoạt venv:
 
-Trong terminal đã kích hoạt venv, chạy `python waf-tools/collect.py --minutes 30 --watch`. Bỏ `--watch` để chạy một lần. Mở trang đăng nhập để tạo lưu lượng hợp lệ. Trong chế độ theo dõi, collector cập nhật `waf-tools/results/snapshot.json` mỗi 5 giây. Nếu dữ liệu trống, xác nhận đúng Compose project bằng `docker compose logs --tail=10 waf`.
+```bash
+python waf-tools/dashboard/app.py
+```
 
-Ở terminal thứ hai đã kích hoạt venv, chạy `python waf-tools/dashboard/app.py` rồi mở [dashboard](http://127.0.0.1:5000/). Có thể đổi cổng qua `python -m flask --app waf-tools/dashboard/app.py run --host 127.0.0.1 --port 15000`. Dừng bằng Ctrl+C.
+Mở <http://127.0.0.1:5000/>. Để dùng cổng khác:
 
-Dashboard đếm access log và audit log riêng. Chỉ ghi nhận WAF chặn khi audit log xác nhận giao dịch bị ngắt và trả HTTP 403.
+```bash
+python -m flask --app waf-tools/dashboard/app.py run --host 127.0.0.1 --port 15000
+```
 
-## Ghi nhận và tổng hợp kết quả
+Bộ thu thập không lưu cookie, query string hay nội dung yêu cầu. Một giao dịch chỉ được tính là bị WAF chặn khi audit log ghi nhận giao dịch bị ngắt và mã phản hồi là 403.
 
-Chạy `python waf-tools/evaluate.py` để tạo `waf-tools/results/security_cases.csv`. Khi kiểm tra yêu cầu hợp lệ và chính sách lab, giữ cùng dữ liệu, phiên, PL và ngưỡng. Ghi mã HTTP thực tế, `detected`, `waf_blocked`, Rule ID và ghi chú. Dùng `yes` hoặc `no` khi đủ bằng chứng và để trống khi thiếu. Ghi trước khi tái tạo WAF vì log cũ có thể mất. Tránh ghi cookie, token và dữ liệu nhạy cảm vào báo cáo.
+## Tổng hợp kết quả kiểm thử
 
-Chạy lại `python waf-tools/evaluate.py` để cập nhật `security_summary.csv`. Các nhóm thiếu dữ liệu giữ chỉ số tương ứng ở trạng thái trống. Thư mục kết quả được Git bỏ qua.
+```bash
+python waf-tools/evaluate.py
+```
 
-## Đo độ trễ trang đăng nhập
+1. Lần chạy đầu tạo `security_cases.csv` với danh sách ca kiểm thử mẫu.
+2. Điền `http`, `detected`, `waf_blocked` và `rule_ids` theo kết quả thực tế. Hai cột `detected` và `waf_blocked` nhận `yes` hoặc `no`, để trống nếu chưa đo.
+3. Chạy lại để cập nhật `security_summary.csv`. Nhóm còn thiếu dữ liệu sẽ có chỉ số trống.
 
-Benchmark kiểm tra chế độ WAF rồi gửi GET tuần tự tới cổng loopback của Compose. Giữ cùng điều kiện khi so sánh các chế độ:
+Ghi kết quả trước khi tạo lại container WAF, vì log cũ sẽ mất theo container.
+
+## Đo độ trễ
+
+Công cụ chỉ gửi yêu cầu `GET` tuần tự đến cổng cục bộ của WAF. So sánh ba chế độ:
 
 ```bash
 for mode in Off DetectionOnly On; do
-  WAF_MODE="$mode" docker compose up -d --no-deps waf || break
-  curl --retry 10 --retry-all-errors --retry-delay 1 -fsS -o /dev/null \
-    "http://127.0.0.1:${WAF_PORT:-8080}/login.php" || break
+  WAF_MODE="$mode" docker compose up -d --no-deps --wait waf || break
   python waf-tools/benchmark.py --mode "$mode" --requests 30 || break
 done
-WAF_MODE=On docker compose up -d --no-deps waf
+WAF_MODE=On docker compose up -d --no-deps --wait waf
 ```
 
-Xem `benchmark_summary.csv` và `benchmark_samples.csv` trong `waf-tools/results/`. Độ trễ chỉ tính từ phản hồi HTTP 200. CPU và RAM là mẫu của container WAF nếu Docker trả dữ liệu. Kết quả phản ánh tải nhẹ trên trang đăng nhập.
+Kết quả nằm trong `benchmark_summary.csv`, `benchmark_samples.csv` và `benchmark_resources.csv`. Độ trễ chỉ tính trên phản hồi HTTP 200 và phản ánh tải nhẹ, không phải khả năng chịu tải.

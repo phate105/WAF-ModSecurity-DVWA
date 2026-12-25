@@ -41,6 +41,8 @@ def parse(lines):
             interrupted=t.get('is_interrupted')
             interrupted=interrupted is True or str(interrupted).lower()=='true'
             engine=producer.get('secrules_engine','Unknown')
+            # libmodsecurity reports SecRuleEngine On as "Enabled" in the audit log.
+            engine={'Enabled':'On','Disabled':'Off'}.get(engine,engine)
             if engine not in ('On','Off','DetectionOnly'): engine='Unknown'
             # A 403 alone is NOT proof of WAF blocking.
             outcome='Blocked' if interrupted and status==403 else ('Interrupted' if interrupted else ('Alert' if ids else 'Audit'))
